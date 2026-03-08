@@ -1,0 +1,130 @@
+---
+title: "RShiny"
+author: "Youssef Farid"
+date: "`r Sys.Date()`"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+```{r}
+# As noted in the Report, This app is based on European (UK), car model lists and prices, inflation adjustment based on this differ from a country to another.
+
+# Additionally, The app may take 5-10 seconds to load, I assume it's my old slow computer though.
+
+#================================================================================================================
+
+# Load necessary libraries
+library(shiny)
+library(dplyr)
+library(ggplot2)
+library(stringr)
+library(tidyr)
+
+# Load the data
+car_data <- read.csv("C:\\Youssef\\Classes papers\\Fall 2024\\STA-230\\Price_table.csv")
+inflation_data <- read.csv("C:\\Youssef\\Classes papers\\Fall 2024\\STA-230\\global_inflation_data.csv")
+
+# Convert inflation data to long format for easier filtering and clean the Year column
+inflation_data_long <- inflation_data %>%
+  pivot_longer(cols = starts_with("X"), 
+               names_to = "Year", values_to = "inflation_rate") %>%
+  # Remove "X" prefix and convert Year to numeric.
+  mutate(Year = as.numeric(str_remove(Year, "X"))) %>%
+  na.omit(inflation_data) # Delete NAs
+
+# UI of Shiny
+ui <- fluidPage(
+    titlePanel("Money Shifting: How Inflation Shifts Car MSRP"),
+    
+    sidebarLayout(
+        sidebarPanel(
+            # Select Maker or Genmodel
+            selectInput("car_type", "Select Car Type:", 
+                        choices = c("Maker", "Genmodel")),
+            
+            # Select input based on car make or model.
+            uiOutput("car_select"),
+            
+            # Select country for inflation
+            selectInput("country", "Select Country for Inflation Adjustment:", 
+                        choices = unique(inflation_data$country_name)),
+            
+            # Select years
+            sliderInput("year_range", "Select Year Range:",
+                        min = min(car_data$Year), max = max(car_data$Year), value = c(2000, 2021)),
+            
+            # Show inflation checkbox, DEFAULT FALSE
+            checkboxInput("adjust_inflation", "Adjust for Inflation", FALSE)
+        ),
+        
+        mainPanel(
+            h3("Entry Price Trends Over Time"),
+            plotOutput("msrpPlot"),
+            verbatimTextOutput("summaryText")
+        )
+    )
+)
+# Server
+server <- function(input, output, session) {
+    
+    # Filter data based on inputs
+    filtered_data <- reactive({
+        data <- car_data %>%
+            filter(Year >= input$year_range[1] & Year <= input$year_range[2])
+        
+        # Filter by Maker or Model
+        if (input$car_type == "Genmodel") {
+            data <- data %>% filter(Genmodel == input$car_select)
+        } else if (input$car_type == "Maker") {
+            data <- data %>% filter(Maker == input$car_select)
+        }
+        
+        # Adjust for inflation if selected
+        if (input$adjust_inflation) {
+            # Merge car data with inflation data by Year and selected country
+            data <- data %>%
+                left_join(
+                    inflation_data_long %>% filter(country_name == input$country),
+                    by = "Year"
+                ) %>%
+                mutate(inflation_rate = inflation_rate ,
+                       adjusted_price = Entry_price * inflation_rate)
+        } else {
+            data <- data %>% mutate(adjusted_price = Entry_price)
+        }
+        
+        # Remove NAs in the data frame
+        data <- na.omit(data)
+        
+        return(data)
+    })
+    
+    # Update car select based on car type
+    output$car_select <- renderUI({
+        if (input$car_type == "Genmodel") {
+            selectInput("car_select", "Select Genmodel:", choices = unique(car_data$Genmodel))
+        } else if (input$car_type == "Maker") {
+            selectInput("car_select", "Select Maker:", choices = unique(car_data$Maker))
+        }
+    })
+    
+    # Plotting Entry Price trend over time
+    output$msrpPlot <- renderPlot({
+        ggplot(filtered_data(), aes(x = Year, y = adjusted_price, color = input$car_type)) +
+            geom_point() +
+            geom_smooth(method = "lm", se = FALSE, color = "blue") +
+            labs(x = "Year", y = "Entry Price (Adjusted for Inflation)", 
+                 title = paste("Entry Price Trends for", input$car_type, ":", input$car_select)) +
+            theme_minimal()
+    })
+}
+
+
+# Run the app
+shinyApp(ui = ui, server = server)
+```
+
